@@ -1,0 +1,25 @@
+# python
+pixscan_env/
+__pycache__/
+*.pyc
+
+# generated reference index + scan outputs
+data/
+
+# the photo collections themselves never belong in git
+reference/**/*.jpg
+reference/**/*.jpeg
+reference/**/*.png
+reference/**/*.JPG
+reference/**/*.JPEG
+reference/**/*.PNG
+population/
+
+# frozen test images stay local; the testSuite JSON (filenames + expectations) is committable
+tests/fixtures/
+
+# editor backups
+*~
+
+# os
+.DS_Store

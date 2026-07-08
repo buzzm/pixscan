@@ -1,0 +1,10 @@
+# Server laptop (this machine): the brain. Heavy deps live only here.
+numpy<2
+pillow
+insightface==0.7.3
+onnxruntime
+fastapi
+uvicorn[standard]
+python-multipart
+pyyaml
+requests

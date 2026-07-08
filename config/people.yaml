@@ -1,0 +1,33 @@
+# The load-bearing lookup table. YOU maintain this by hand.
+#
+# One entry per reference LABEL. A label = one real person at one life stage.
+# Put that label's reference photos in  reference/<label>/*.jpg
+#
+#   person : which real human this label belongs to (labels sharing a person
+#            are collapsed into one identity in the final output).
+#   range  : [start_year, end_year] that photos of this person-at-this-stage
+#            fall within. This is what makes dating work: a photo's date is the
+#            intersection of the ranges of everyone identified in it.
+#
+# Everything below is a worked EXAMPLE — replace with your real people.
+
+labels:
+  alex_adult:
+    person: alex
+    range: [2010, 2026]
+  alex_child:
+    person: alex
+    range: [2003, 2010]
+  alex_toddler:
+    person: alex
+    range: [1998, 2003]
+    
+  paul_adult:
+    person: paul
+    range: [2008, 2026]
+  paul_child:
+    person: paul
+    range: [2001, 2008]    
+  paul_toddler:
+    person: paul
+    range: [1996, 2001]    

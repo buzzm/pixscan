@@ -1,0 +1,50 @@
+My Goal:  Take 1000+ scanned photos and perform identity and date relevance
+extraction.
+
+Your task:  Create the scripting and LMStudio setup instructions (or CLI if
+that is even possible) to implement the Goal.
+
+The setup is "unusual".   The 1000 photos will ultimately live on a *different*
+laptop.  That laptop should be able to call LMStudio running on *this* laptop
+thru the API to perform both individual and batch assessment of photos.  But the
+good news is we can train/RAG/experiment here on this machine first acting as
+both remote client and model server with just a bunch of pix.
+
+I do not expect the LLM to identify people out of the blue.   I am considering
+organizing a "training set" of photos for people at different stages e.g.
+ * person1_baby
+ * person1_toddler
+ * person1_child
+ * person1_adult
+ * person2_adult
+ * person3_adult
+ * person4_child
+ * person4_adult
+
+The idea is that I can do this for the pix population:
+```
+for each pic in population:
+  payload = pic_image, pic_file_meta, prompt, whatever_else
+  jsonResponse = requests("http://192.68.4.4", payload)
+```
+where `jsonResponse` is something like
+```
+{
+  "file":"pic1.jpeg",
+  "meta": {
+     "model":"qwen-3.2",
+     "prompt": "b1946ac92492d2347c6235b4d2611184",
+     "other_parms": "etc"
+  },
+  "identified": [
+    {"name":"person1_child", "relevance":"primary"},
+    {"name":"person2_child", "relevance":"primary"},
+    {"name":"person3_adult", "relevance":"secondary"}        
+  ],
+  "date":"summer 2002"
+}
+```
+The JSON above is a serving suggestion not the absolute requirements for
+a return structure.
+
+That is broad strokes.  Please digest and then let's chat.

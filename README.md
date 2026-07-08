@@ -1,1 +1,289 @@
-Brand new
+# pixscan
+
+Extract **identity** ("who is in this photo") and **date relevance** ("roughly when")
+from a large collection of scanned photos, emitting one JSON record per photo.
+
+## The idea in one breath
+
+- **Identity** comes from a dedicated **face-recognition** model, not an LLM. You supply a
+  small set of *labeled reference photos* organized by person and life stage
+  (`person1_baby`, `person1_child`, `person2_adult`, …). We embed those once into an
+  index. For each photo in the population we detect faces, embed them, and match against
+  the index.
+- **Dating is derived from identity.** Each reference label carries a known date range
+  (e.g. `person1_child` → 2000–2008). A photo's date is the *intersection* of the ranges
+  of everyone identified in it — tighter the more people are present. A separate VLM
+  "era guess" is only a cross-check / sanity flag, never the source of truth.
+
+## The two-laptop layout
+
+All heavy compute (face model + LM Studio VLM) runs on the **server laptop** (this one).
+The **client** is deliberately thin — it only reads an image, POSTs it, and writes JSON.
+The photos ultimately live on a *different* laptop; moving there changes exactly one
+thing: the server URL.
+
+```
+ laptop B (photos)                    laptop A (this machine, GPU)
+ ┌────────────────┐   HTTP POST /scan  ┌───────────────────────────┐
+ │ client/pixscan │ ─────────────────▶ │ pixscan server (FastAPI)  │
+ │  loop over pix │ ◀───────────────── │  ├─ face match (InsightFace)
+ └────────────────┘   JSON per photo   │  ├─ date-range intersect   │
+                                       │  └─ VLM era cross-check ────┼─▶ LM Studio
+                                       └───────────────────────────┘   (lms server)
+```
+
+Both services are **started manually** (run a start script here, then tell the person at
+the other laptop to run the client).
+
+## Layout
+
+```
+config/people.yaml     # label -> real person + date range  (you maintain this)
+config/prompts/        # VLM prompt(s)
+reference/<label>/*.jpg # your labeled reference photos       (you supply these)
+server/                # the brain: face matching, dating, VLM, /scan API
+client/pixscan.py      # thin client for the photo laptop
+bin/                   # start scripts + reference-index builder
+data/                  # generated index + outputs (git-ignored)
+```
+
+## How it works under the hood (what the scripts actually do)
+
+**There is no training and there are no learned "weights" in this project.** The face
+model (`buffalo_l`, an InsightFace/ArcFace network) is downloaded pre-trained and frozen.
+We never fine-tune it. All we do is *run* it to turn each face into a fixed 512-number
+"fingerprint" (an **embedding**), then compare fingerprints with plain arithmetic. That
+is why a handful of reference photos "just works" with no training step.
+
+### The libraries doing the work (what each `import` is for)
+
+| import (in code) | package | role in pixscan |
+|---|---|---|
+| `from insightface.app import FaceAnalysis` | **insightface** | the face engine: finds faces and turns each into a 512-d embedding. Downloads the `buffalo_l` model pack on first use. |
+| *(implicit, used by insightface)* | **onnxruntime** | the runtime that actually executes the model files. The `buffalo_l` models are `.onnx` files; onnxruntime runs them on CPU (`CPUExecutionProvider`). |
+| `import numpy as np` | **numpy** | holds embeddings as arrays and does the match math (a dot product). Also the *storage* format for the index — see ".npz" below. |
+| `from PIL import Image, ImageOps` | **Pillow (PIL)** | opens JP/PNG bytes into pixels and applies EXIF rotation so sideways scans aren't mis-read. We hand InsightFace a NumPy array in **BGR** channel order (what it expects). |
+| `import yaml` | **pyyaml** | parses `config/people.yaml` into `{label: {person, range}}`. |
+| `FastAPI`, `uvicorn` | **fastapi / uvicorn** | the `/scan` HTTP server on laptop A (`server/app.py`). |
+| `import requests` | **requests** | the *only* real dep on laptop B — the thin client POSTs images. |
+
+Everything heavy (insightface, onnxruntime, numpy, Pillow) lives **only** in the server
+venv `pixscan_env/`. The client stays tiny on purpose.
+
+### What `buffalo_l` actually is, and where it lives
+
+`buffalo_l` is not one file — it's a **model pack** InsightFace downloads to
+`~/.insightface/models/buffalo_l/` (~275 MB, unzipped from a one-time GitHub download).
+Inside are several `.onnx` neural-network files, each a frozen pre-trained model:
+
+| file | job | we use it? |
+|---|---|---|
+| `det_10g.onnx` | **detector** (SCRFD): finds face boxes + 5 keypoints | yes — locate faces |
+| `w600k_r50.onnx` | **recognizer** (ArcFace ResNet-50, trained on WebFace600K): outputs the 512-d embedding | yes — the fingerprint |
+| `2d106det.onnx`, `1k3d68.onnx` | facial landmarks (2D/3D) | come along; unused by us |
+| `genderage.onnx` | gender + age estimate | comes along; a possible future dating signal |
+
+`faces.get_app()` (in `server/faces.py`) loads this pack **once** and reuses it — that's
+the ~20 s startup cost you saw. `app.get(image)` returns one object per detected face; we
+read `.bbox` (box), `.det_score` (detector confidence), and `.normed_embedding` (the
+512-d fingerprint, already scaled to unit length so a dot product = cosine similarity).
+
+### Step 1 — build the reference index  (`bin/build-refs.py` → `server/refindex.build`)
+
+```
+reference/<label>/*.jpg  ──▶  detect face ──▶  512-d embedding ──▶  data/refs.npz
+        (you supply)          (det_10g)         (w600k_r50)          (the "index")
+```
+
+- Walks each folder under `reference/`. **`config/people.yaml` is the source of truth**:
+  a folder is only used if its name is a declared label there. Stray folders (e.g.
+  `tmp/`) are ignored — a safe parking spot for pics you're not ready to use.
+- For each photo it detects faces and keeps **one embedding per photo** — the *largest*
+  face (references should be single-subject; watch the build log for
+  `+N extra face(s) ignored`, which means a reference had extra people and you may want
+  to crop it).
+
+The last four lines of `build()` are where the index file is written. Annotated:
+
+```python
+E = np.vstack(embs).astype(np.float32)
+#   embs is a Python list of N separate (512,) arrays (one per reference photo).
+#   np.vstack glues them into ONE (N, 512) matrix — N rows, each a fingerprint.
+#   .astype(float32) stores each number in 4 bytes instead of 8 (float64). Half the
+#   size, and 32-bit precision is far more than face matching needs.
+
+os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+#   Make sure the data/ directory exists before writing into it (no-op if it does).
+
+np.savez(out_path, embeddings=E, labels=np.array(labels))
+#   Write TWO named arrays into one file: the (N,512) matrix as "embeddings" and the
+#   parallel list of N label strings as "labels". Row i of embeddings belongs to
+#   labels[i]. See ".npy / .npz" below for why this produces a .zip.
+
+return E, labels, skipped, ignored
+#   skipped = reference photos with no detectable face; ignored = folders not in
+#   people.yaml. build-refs.py prints both so problems surface immediately.
+```
+
+Result on the current set: `16 face(s) across 6 label(s) -> data/refs.npz`.
+
+### Why NumPy "makes a zip file" — the `.npy` / `.npz` formats
+
+This trips everyone up. NumPy has two on-disk formats:
+
+- **`.npy`** — NumPy's own binary format for **one** array: a short text header recording
+  `dtype` (e.g. `float32`), `shape` (e.g. `(16, 512)`), and byte order, followed by the
+  raw array bytes. Self-describing; loads back with zero guessing.
+- **`.npz`** — a way to put **several** named `.npy` arrays in **one** file. And the
+  container NumPy chose for that is… a plain **ZIP archive**. So `data/refs.npz` is
+  literally a zip you could `unzip` to reveal `embeddings.npy` and `labels.npy`. The
+  keyword names we passed (`embeddings=`, `labels=`) become the entry names inside.
+  `np.savez` stores them **uncompressed** (fast; the bytes are already compact floats).
+  `np.savez_compressed` would DEFLATE them — not worth it here.
+
+So NumPy isn't "making a zip" for its own sake; **ZIP is just the bundling format for a
+multi-array `.npz`.** Reading it back (`server/refindex.py`):
+
+```python
+z = np.load(path, allow_pickle=True)   # opens the .npz (lazy: arrays load on access)
+z["embeddings"]                        # the (N,512) float32 matrix
+z["labels"]                            # the N label strings
+```
+
+`allow_pickle=True` is a safety belt for the string/object `labels` array; the numeric
+`embeddings` never needs it.
+
+### Step 2 — scan a photo against the index  (`server/scan.py`, driven by `bin/scan.py`)
+
+For each population photo:
+
+1. **Detect + embed** every face (same frozen model).
+2. **Match** — one line of arithmetic in `RefIndex.match`:
+   ```python
+   sims = self.E @ emb        # (N,512) matrix · (512,) vector = (N,) similarities
+   i = int(np.argmax(sims))   # index of the best-matching reference
+   ```
+   Because every fingerprint is unit-length, each entry of `sims` is the **cosine
+   similarity** (1.0 = identical direction, 0 = unrelated). `@` is NumPy's matrix
+   multiply, so all N comparisons happen in one shot.
+3. **Threshold**: accept only if the best score ≥ **0.42**
+   (`server/scan.py:DEFAULT_THRESHOLD`). Below it, the face is "unmatched" (a stranger).
+   0.42 was calibrated against known photos — real matches scored 0.49–0.78, a look-alike
+   cousin 0.37, strangers 0.10–0.21; 0.42 sits in the gap. Re-tune with
+   `bin/scan.py --debug` (prints every face's raw score) if you change the reference set.
+4. **Relevance**: a face that's large relative to the biggest face in the shot is
+   `primary`, otherwise `secondary` (`area_frac` = box area ÷ image area).
+5. **Date**: look up the date range of each matched *label* and **intersect** them. Two
+   people narrow the window; ranges that can't overlap raise a `date_conflict` flag
+   (usually a bad match or mislabel).
+
+The matched label → real `person` (via `people.yaml`), so multiple life-stage labels
+collapse to one identity in the output.
+
+### Resources created (so you know what's disk vs. downloaded vs. generated)
+
+| Path | Created by | What it is |
+|---|---|---|
+| `pixscan_env/` | `python -m venv` + pip | the server's Python env + heavy libs |
+| `~/.insightface/models/buffalo_l/` | first `FaceAnalysis()` call | the downloaded frozen model pack (~275 MB) |
+| `reference/<label>/*.jpg` | **you** | input photos you curate (git-ignored) |
+| `config/people.yaml` | **you** | truth table: label → person + date range |
+| `data/refs.npz` | `bin/build-refs.py` | the generated index (fingerprint matrix + labels) |
+| `population/` | **you** | test photos to scan (git-ignored) |
+
+### Reference-set guidance
+
+6–8 **varied** photos per label beats many near-identical ones. Because matching takes the
+*best* fingerprint across a person's references, variety (angle, lighting, expression,
+glasses) raises recall — but a single bad/wrong-person reference can cause false matches,
+so curate. Span the age range *within* a stage (a 3- vs 9-year-old differ a lot). Re-run
+`bin/build-refs.py` after any change.
+
+## Try it (local, both roles on this laptop)
+
+```bash
+pixscan_env/bin/python bin/build-refs.py          # (re)build data/refs.npz
+pixscan_env/bin/python bin/scan.py population/     # scan, summary per photo
+pixscan_env/bin/python bin/scan.py population/ --debug   # raw scores for tuning
+```
+
+The client/server split (running the loop from the *other* laptop) is documented in
+`SETUP.md` once those scripts are finalized.
+
+## Testing
+
+A small regression suite guards against silently breaking matching when you add
+references, change the threshold, or upgrade a library. It is **golden-file testing**:
+the known-correct answer for each test image is frozen in `tests/testSuite1.json`, and
+`bin/run-tests.py` re-scans each image and compares.
+
+```bash
+pixscan_env/bin/python bin/run-tests.py          # run the suite (exit 0 = all pass)
+pixscan_env/bin/python bin/run-tests.py --bless  # regenerate expectations from output
+```
+
+### Layout
+
+```
+tests/
+  fixtures/         # frozen test images  (git-ignored — personal photos stay local)
+  testSuite1.json   # filenames + expected answers  (no image data; committable)
+bin/run-tests.py    # the runner: re-scan, compare, print PASS/FAIL, exit non-zero on fail
+```
+
+The **fixtures** are just the specific image files a test runs against. They must stay
+**unchanged** once their expected answer is recorded — re-cropping a fixture would move
+its correct answer and fail the test for the wrong reason. They live in their own folder
+(isolated from the `population/` scratch area) and are git-ignored; only the expectations
+JSON is committable.
+
+### How a test is judged
+
+`testSuite1.json` looks like:
+
+```json
+{
+  "threshold": 0.42,
+  "tests": [
+    { "file": "IMG_0009.jpg",
+      "expect": {
+        "overallDateRange": "2003-2008",
+        "detectedFaces": 3, "unmatchedFaces": 1,
+        "matchedFaces": [
+          {"person": "paul", "reference": "paul_child", "relevance": "primary", "minScore": 0.68},
+          {"person": "alex", "reference": "alex_child", "relevance": "primary", "minScore": 0.61}
+        ],
+        "flags": []
+      }
+    }
+  ]
+}
+```
+
+Three rules keep tests robust instead of brittle:
+
+1. **Subset match** — each `expect` block asserts *only* the fields it lists. Anything not
+   mentioned (e.g. `meta`) is ignored, so environmental noise never fails a test.
+2. **`minScore`, not exact score** — a face's `score` is checked as *"≥ minScore"*, never
+   pinned to an exact value. Scores drift slightly whenever you add a reference photo;
+   that's normal, not a regression. (`--bless` sets `minScore` ≈ actual − 0.07.)
+3. **Order-independent identities** — `matchedFaces` is compared as a *set keyed by
+   `person`*: every expected person must appear (right `reference`/`relevance`, score
+   above `minScore`) and no unexpected person may. Array order is irrelevant.
+
+`"threshold"` at the top pins the match cutoff so runs are deterministic; you can keep
+several suites at different thresholds (e.g. a stricter `testSuite_strict.json`).
+
+### The `--bless` workflow
+
+Authoring expectations by hand is tedious, so `--bless` writes `testSuite1.json` from the
+*current* scan output of every image in `tests/fixtures/`. The intended loop is:
+
+1. Drop new known-answer images into `tests/fixtures/`.
+2. `bin/run-tests.py --bless` to generate a first-cut suite.
+3. **Eyeball it** — confirm each expectation matches ground truth you actually know, trim
+   anything you don't want asserted.
+4. Commit the JSON. From then on, plain `bin/run-tests.py` guards those answers.
+
+Blessing records *what the code currently does* — so only bless when you've verified the
+current output is correct, otherwise you're freezing a bug as the expected answer.

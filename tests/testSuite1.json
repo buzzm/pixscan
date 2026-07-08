@@ -1,0 +1,103 @@
+{
+  "threshold": 0.42,
+  "tests": [
+    {
+      "file": "IMG_0009.jpg",
+      "expect": {
+        "overallDateRange": "2003-2008",
+        "detectedFaces": 3,
+        "unmatchedFaces": 1,
+        "matchedFaces": [
+          {
+            "person": "paul",
+            "reference": "paul_child",
+            "relevance": "primary",
+            "minScore": 0.68
+          },
+          {
+            "person": "alex",
+            "reference": "alex_child",
+            "relevance": "primary",
+            "minScore": 0.61
+          }
+        ],
+        "flags": []
+      }
+    },
+    {
+      "file": "IMG_0991.jpg",
+      "expect": {
+        "overallDateRange": "2003-2010",
+        "detectedFaces": 2,
+        "unmatchedFaces": 1,
+        "matchedFaces": [
+          {
+            "person": "alex",
+            "reference": "alex_child",
+            "relevance": "primary",
+            "minScore": 0.71
+          }
+        ],
+        "flags": []
+      }
+    },
+    {
+      "file": "IMG_2510.jpeg",
+      "expect": {
+        "overallDateRange": "2010-2026",
+        "detectedFaces": 1,
+        "unmatchedFaces": 0,
+        "matchedFaces": [
+          {
+            "person": "alex",
+            "reference": "alex_adult",
+            "relevance": "primary",
+            "minScore": 0.56
+          }
+        ],
+        "flags": []
+      }
+    },
+    {
+      "file": "IMG_2623.jpeg",
+      "expect": {
+        "overallDateRange": "2010-2026",
+        "detectedFaces": 2,
+        "unmatchedFaces": 1,
+        "matchedFaces": [
+          {
+            "person": "alex",
+            "reference": "alex_adult",
+            "relevance": "primary",
+            "minScore": 0.42
+          }
+        ],
+        "flags": []
+      }
+    },
+    {
+      "file": "IMG_3775.jpg",
+      "expect": {
+        "overallDateRange": null,
+        "detectedFaces": 1,
+        "unmatchedFaces": 1,
+        "matchedFaces": [],
+        "flags": [
+          "faces_but_no_match"
+        ]
+      }
+    },
+    {
+      "file": "Photo 6.JPG",
+      "expect": {
+        "overallDateRange": null,
+        "detectedFaces": 1,
+        "unmatchedFaces": 1,
+        "matchedFaces": [],
+        "flags": [
+          "faces_but_no_match"
+        ]
+      }
+    }
+  ]
+}
