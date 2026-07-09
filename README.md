@@ -1,18 +1,33 @@
 # pixscan
 
 Extract **identity** ("who is in this photo") and **date relevance** ("roughly when")
-from a large collection of scanned photos, emitting one JSON record per photo.
+from an image file and emit the information in text or JSON
 
-## The idea in one breath
+## Overview
 
 - **Identity** comes from a dedicated **face-recognition** model, not an LLM. You supply a
-  small set of *labeled reference photos* organized by person and life stage
-  (`person1_baby`, `person1_child`, `person2_adult`, …). We embed those once into an
-  index. For each photo in the population we detect faces, embed them, and match against
-  the index.
-- **Dating is derived from identity.** Each reference label carries a known date range
-  (e.g. `person1_child` → 2000–2008). A photo's date is the *intersection* of the ranges
-  of everyone identified in it — tighter the more people are present.
+  small set (6-8) of *reference photos* organized into directories by person and life stage.
+  The name of the directory is actually not critically important but it certainly helps
+  when reviewing the overall collection.  For example, we have pictures of `Dave` as
+  baby, a child, and an adult.  We create three directories `Dave-Baby`, `Dave-Child`,
+  and `Dave-Adult` and place 6-8 JPEGs from each period in each.  The pictures should
+  contain only `Dave` (to minimize confusion and focus the reference) and from several
+  angles and lighting environments.
+  
+- **Dating is derived from collective identity.** Each directory of reference pictures
+  carries a known date range (e.g. `Dave-Child` → 2000–2008).  Later, if 2 or more people
+  are identified in a sample photo and each matched to a reference set, the photo's date is the
+  *intersection* of the ranges of everyone identified in it — tighter the more people are present.
+  For example, if a photo matches `Dave-Child` (date range 2000-2008) and `Steve-Child`
+  (date range 2006-2014), then the "collared" date range for the photo must be 2006-2008.
+
+- The declaration of the reference directories and the date range associated with each is
+  in `config/people.yaml`, a file you edit.
+
+- If you want/need finer granularity, you can create more reference sets with narrower
+  date ranges e.g. `Dave-PreTeen', `Dave-Teen', `Dave-Twenties', `Dave-Adult'.  On a practical
+  basis, reference sets narrower than 5 years probably do not make sense.
+  
 
 ## Where it runs
 
@@ -25,14 +40,14 @@ reference/  +  config/people.yaml
       ▼
   data/refs.npz  ──▶  bin/scan.py  ──▶  JSON per photo
       ▲                    ▲
- (portable index)     population/
+ (portable index)     samplePhoto.jpg
 ```
 
 The whole face pipeline runs on **CPU** — it isn't GPU-bound — so "the machine with the
 photos" and "the machine that does the work" are the same machine. Porting to another
 laptop means copying the code, `config/people.yaml`, and the **image-free** `data/refs.npz`
 (embeddings + labels only — no photos travel), recreating `pixscan_env`, then pointing
-`bin/scan.py` at that laptop's own `population/`.
+`bin/scan.py` at that laptop's own population of photos.
 
 > Earlier drafts split this into a FastAPI server + thin client across two laptops. That
 > was only needed to keep a GPU-hungry LLM on one machine. With identity handled by a
@@ -70,7 +85,6 @@ re-downloads it, which needs internet once).
 ```
 config/people.yaml      # label -> real person + date range  (you maintain this)
 reference/<label>/*.jpg  # your labeled reference photos       (you supply these)
-population/              # the photos to scan                  (you supply these)
 server/                  # face matching, dating, scan orchestration (module dir; legacy name)
 bin/                     # build-refs.py, scan.py, run-tests.py
 data/                    # generated index (git-ignored)
@@ -183,7 +197,7 @@ z["labels"]                            # the N label strings
 
 ### Step 2 — scan a photo against the index  (`server/scan.py`, driven by `bin/scan.py`)
 
-For each population photo:
+For each photo:
 
 1. **Detect + embed** every face (same frozen model).
 2. **Match** — one line of arithmetic in `RefIndex.match`:
@@ -208,6 +222,39 @@ For each population photo:
 The matched label → real `person` (via `people.yaml`), so multiple life-stage labels
 collapse to one identity in the output.
 
+### Flags — when a result needs a second look
+
+Every scan record carries a **`flags`** array. An empty `flags: []` means "nothing
+unusual." A non-empty one is pixscan telling you the result deserves human attention.
+There are three:
+
+| flag | when it fires | what it usually means |
+|---|---|---|
+| `date_conflict` | 2+ people matched, but their reference date ranges have **no overlap** (the intersection is empty, so `overallDateRange` is `null`) | almost always a **false-positive match**, or a **wrong date range** in `people.yaml` — the identified people literally could not have shared a photo |
+| `faces_but_no_match` | faces were detected, but **none** cleared the match threshold | everyone in the shot is a stranger / not in your reference set — *or* a real person is present but under-referenced (too few or poor reference photos) |
+| `no_faces` | the detector found **no faces at all** | a landscape, an object, a document, or a scan too degraded to detect — nothing to identify |
+
+**The `date_conflict` case, concretely** — the situation is a genuine impossibility, not a
+guess:
+
+```
+Dave-Child   2000 ───────────── 2008
+Steve-Child                          2012 ───────────── 2020
+                       (no overlap)
+```
+
+If one photo matches both `Dave-Child` (2000–2008) and `Steve-Child` (2012–2020), those
+windows can't intersect — a child of 2000–2008 and a child of 2012–2020 were never the
+same age at the same time, so they can't appear together. Rather than emit a
+confidently-wrong "collared" date, pixscan sets `overallDateRange: null` and raises
+`date_conflict`. It's a valuable tripwire pointing at *something upstream being wrong* —
+most often a face that matched the wrong person, or a date range in `people.yaml` that
+needs correcting.
+
+Because flags are just data in the JSON (and appear on the console summary line too), a
+batch run is easy to triage: pull every record whose `flags` is non-empty into a review
+pile and let the clean ones flow straight through.
+
 ### Resources created (so you know what's disk vs. downloaded vs. generated)
 
 | Path | Created by | What it is |
@@ -217,7 +264,6 @@ collapse to one identity in the output.
 | `reference/<label>/*.jpg` | **you** | input photos you curate (git-ignored) |
 | `config/people.yaml` | **you** | truth table: label → person + date range |
 | `data/refs.npz` | `bin/build-refs.py` | the generated index (fingerprint matrix + labels) |
-| `population/` | **you** | test photos to scan (git-ignored) |
 
 ### Reference-set guidance
 
@@ -228,17 +274,19 @@ so curate. Span the age range *within* a stage (a 3- vs 9-year-old differ a lot)
 `bin/build-refs.py` after any change.
 
 ## Running it
-
+`scan.py` can read both a directory or an individual file name.  *Only JPG and PNG files
+will be scanned if the target argument is a directory.*
 ```bash
 pixscan_env/bin/python bin/build-refs.py               # (re)build data/refs.npz
-pixscan_env/bin/python bin/scan.py population/          # scan, summary per photo
-pixscan_env/bin/python bin/scan.py population/ --json   # full JSON per photo
-pixscan_env/bin/python bin/scan.py population/ --debug  # raw scores for tuning
+pixscan_env/bin/python bin/scan.py myDirectory/          # scan, summary per photo
+pixscan_env/bin/python bin/scan.py myDirectory/ --json   # full JSON per photo
+pixscan_env/bin/python bin/scan.py path/to/IMG.JPG --json   # full JSON for just IMG.JPG
+pixscan_env/bin/python bin/scan.py myDirectory/ --debug  # raw scores for tuning
 ```
 
 To run on another laptop: copy the repo + `config/people.yaml` + `data/refs.npz` there,
 recreate `pixscan_env` (`python -m venv pixscan_env && pixscan_env/bin/pip install -r
-requirements.txt`), and point `bin/scan.py` at that machine's own `population/`.
+requirements.txt`), and point `bin/scan.py` at that machine's own photo population.
 
 ## Testing
 
@@ -264,8 +312,7 @@ bin/run-tests.py    # the runner: re-scan, compare, print PASS/FAIL, exit non-ze
 The **fixtures** are just the specific image files a test runs against. They must stay
 **unchanged** once their expected answer is recorded — re-cropping a fixture would move
 its correct answer and fail the test for the wrong reason. They live in their own folder
-(isolated from the `population/` scratch area) and are git-ignored; only the expectations
-JSON is committable.
+and are git-ignored; only the expectations JSON is committable.
 
 ### How a test is judged
 
