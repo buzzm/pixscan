@@ -12,22 +12,44 @@
 # Everything below is a worked EXAMPLE — replace with your real people.
 
 labels:
-  alex_adult:
-    person: alex
-    range: [2010, 2026]
-  alex_child:
-    person: alex
-    range: [2003, 2010]
-  alex_toddler:
-    person: alex
-    range: [1998, 2003]
+  Alex-Baby:
+    person: Alex
+    range: [1996, 1998]
+  Alex-Toddler:
+    person: Alex
+    range: [1999, 2004]
+  Alex-Child:
+    person: Alex
+    range: [2005, 2008]
+  Alex-Teen:
+    person: Alex
+    range: [2008, 2014]        
+  Alex-Adult:
+    person: Alex
+    range: [2015, 2026]
+
+  Paul-Baby:
+    person: Paul
+    range: [1994, 1996]
+  Paul-Toddler:
+    person: Paul
+    range: [1997, 2001]
+  Paul-Child:
+    person: Paul
+    range: [2002, 2006]
+  Paul-Teen:
+    person: Paul
+    range: [2006, 2012]        
+  Paul-Adult:
+    person: Paul
+    range: [2013, 2026]
+
+
+  Buzz-Adult:
+    person: Buzz
+    range: [1982, 2026]    
     
-  paul_adult:
-    person: paul
-    range: [2008, 2026]
-  paul_child:
-    person: paul
-    range: [2001, 2008]    
-  paul_toddler:
-    person: paul
-    range: [1996, 2001]    
+
+  Spencer-Toddler:
+    person: Spencer
+    range: [2004, 2007]    

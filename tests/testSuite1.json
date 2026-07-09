@@ -4,21 +4,27 @@
     {
       "file": "IMG_0009.jpg",
       "expect": {
-        "overallDateRange": "2003-2008",
+        "overallDateRange": "1999-2001",
         "detectedFaces": 3,
-        "unmatchedFaces": 1,
+        "unmatchedFaces": 0,
         "matchedFaces": [
           {
-            "person": "paul",
-            "reference": "paul_child",
+            "person": "Buzz",
+            "reference": "Buzz-Adult",
             "relevance": "primary",
-            "minScore": 0.68
+            "minScore": 0.74
           },
           {
-            "person": "alex",
-            "reference": "alex_child",
+            "person": "Paul",
+            "reference": "Paul-Toddler",
             "relevance": "primary",
-            "minScore": 0.61
+            "minScore": 0.62
+          },
+          {
+            "person": "Alex",
+            "reference": "Alex-Toddler",
+            "relevance": "primary",
+            "minScore": 0.57
           }
         ],
         "flags": []
@@ -27,15 +33,15 @@
     {
       "file": "IMG_0991.jpg",
       "expect": {
-        "overallDateRange": "2003-2010",
+        "overallDateRange": "1999-2004",
         "detectedFaces": 2,
         "unmatchedFaces": 1,
         "matchedFaces": [
           {
-            "person": "alex",
-            "reference": "alex_child",
+            "person": "Alex",
+            "reference": "Alex-Toddler",
             "relevance": "primary",
-            "minScore": 0.71
+            "minScore": 0.63
           }
         ],
         "flags": []
@@ -44,15 +50,15 @@
     {
       "file": "IMG_2510.jpeg",
       "expect": {
-        "overallDateRange": "2010-2026",
+        "overallDateRange": "2015-2026",
         "detectedFaces": 1,
         "unmatchedFaces": 0,
         "matchedFaces": [
           {
-            "person": "alex",
-            "reference": "alex_adult",
+            "person": "Alex",
+            "reference": "Alex-Adult",
             "relevance": "primary",
-            "minScore": 0.56
+            "minScore": 0.6
           }
         ],
         "flags": []
@@ -61,15 +67,21 @@
     {
       "file": "IMG_2623.jpeg",
       "expect": {
-        "overallDateRange": "2010-2026",
+        "overallDateRange": "2015-2026",
         "detectedFaces": 2,
-        "unmatchedFaces": 1,
+        "unmatchedFaces": 0,
         "matchedFaces": [
           {
-            "person": "alex",
-            "reference": "alex_adult",
+            "person": "Alex",
+            "reference": "Alex-Adult",
             "relevance": "primary",
-            "minScore": 0.42
+            "minScore": 0.52
+          },
+          {
+            "person": "Buzz",
+            "reference": "Buzz-Adult",
+            "relevance": "primary",
+            "minScore": 0.37
           }
         ],
         "flags": []

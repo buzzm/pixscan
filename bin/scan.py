@@ -10,6 +10,9 @@
     # calibration: show every face's best match + score, ignoring threshold,
     # so you can pick a good --threshold against faces you can identify by eye.
     pixscan_env/bin/python bin/scan.py population/ --debug
+
+    # batch a whole folder to a JSONL file (one JSON record per line):
+    pixscan_env/bin/python bin/scan.py population/ --out data/results.jsonl
 """
 import argparse
 import glob
@@ -44,6 +47,7 @@ def main():
     ap.add_argument("--index", default=os.path.join(ROOT, "data", "refs.npz"))
     ap.add_argument("--config", default=os.path.join(ROOT, "config", "people.yaml"))
     ap.add_argument("--json", action="store_true", help="print full JSON per image")
+    ap.add_argument("--out", help="write one JSON record per line (JSONL) to this file")
     ap.add_argument("--debug", action="store_true",
                     help="show every face's best match+score, ignoring threshold")
     args = ap.parse_args()
@@ -51,6 +55,14 @@ def main():
     people = load_people(args.config)
     index = RefIndex.load(args.index)
 
+    out_file = None
+    if args.out:
+        d = os.path.dirname(args.out)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        out_file = open(args.out, "w")
+
+    n = 0
     for p in args.paths:
         for img in iter_images(p):
             name = os.path.basename(img)
@@ -66,7 +78,14 @@ def main():
                 continue
 
             out = S.scan(img, name, people, index, args.threshold)
-            if args.json:
+            n += 1
+
+            if out_file:
+                out_file.write(json.dumps(out) + "\n")  # JSONL: compact, one per line
+
+            # Console: pretty JSON only when --json AND not batching to a file;
+            # otherwise a compact progress line (also the progress view while --out runs).
+            if args.json and not out_file:
                 print(json.dumps(out, indent=2))
             else:
                 names = ", ".join(
@@ -77,6 +96,10 @@ def main():
                 print(f"{name:24s} date={str(out['overallDateRange'] or '?'):11s} "
                       f"faces={out['detectedFaces']}/{out['unmatchedFaces']}u "
                       f"-> {names}{flags}")
+
+    if out_file:
+        out_file.close()
+        print(f"\n{n} record(s) -> {args.out}")
 
 
 if __name__ == "__main__":

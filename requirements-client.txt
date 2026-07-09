@@ -1,2 +1,0 @@
-# Photo laptop (laptop B): stays deliberately tiny. No models, no torch.
-requests

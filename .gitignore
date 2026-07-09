@@ -20,6 +20,7 @@ tests/fixtures/
 
 # editor backups
 *~
+*.BAK
 
 # os
 .DS_Store

@@ -12,39 +12,69 @@ from a large collection of scanned photos, emitting one JSON record per photo.
   the index.
 - **Dating is derived from identity.** Each reference label carries a known date range
   (e.g. `person1_child` → 2000–2008). A photo's date is the *intersection* of the ranges
-  of everyone identified in it — tighter the more people are present. A separate VLM
-  "era guess" is only a cross-check / sanity flag, never the source of truth.
+  of everyone identified in it — tighter the more people are present.
 
-## The two-laptop layout
+## Where it runs
 
-All heavy compute (face model + LM Studio VLM) runs on the **server laptop** (this one).
-The **client** is deliberately thin — it only reads an image, POSTs it, and writes JSON.
-The photos ultimately live on a *different* laptop; moving there changes exactly one
-thing: the server URL.
+pixscan is a single, self-contained Python program with **no server, no network, and no
+LLM**. You run it on whatever machine holds the photos:
 
 ```
- laptop B (photos)                    laptop A (this machine, GPU)
- ┌────────────────┐   HTTP POST /scan  ┌───────────────────────────┐
- │ client/pixscan │ ─────────────────▶ │ pixscan server (FastAPI)  │
- │  loop over pix │ ◀───────────────── │  ├─ face match (InsightFace)
- └────────────────┘   JSON per photo   │  ├─ date-range intersect   │
-                                       │  └─ VLM era cross-check ────┼─▶ LM Studio
-                                       └───────────────────────────┘   (lms server)
+reference/  +  config/people.yaml
+      │  bin/build-refs.py
+      ▼
+  data/refs.npz  ──▶  bin/scan.py  ──▶  JSON per photo
+      ▲                    ▲
+ (portable index)     population/
 ```
 
-Both services are **started manually** (run a start script here, then tell the person at
-the other laptop to run the client).
+The whole face pipeline runs on **CPU** — it isn't GPU-bound — so "the machine with the
+photos" and "the machine that does the work" are the same machine. Porting to another
+laptop means copying the code, `config/people.yaml`, and the **image-free** `data/refs.npz`
+(embeddings + labels only — no photos travel), recreating `pixscan_env`, then pointing
+`bin/scan.py` at that laptop's own `population/`.
+
+> Earlier drafts split this into a FastAPI server + thin client across two laptops. That
+> was only needed to keep a GPU-hungry LLM on one machine. With identity handled by a
+> lightweight CPU face model and dating derived from it, the split became unnecessary and
+> was dropped. Some names in the tree (e.g. the `server/` module dir, and
+> `fastapi`/`requests` in `requirements.txt`) are harmless leftovers.
+
+## Installation
+
+```bash
+python3 -m venv pixscan_env                        # one dedicated virtual env
+pixscan_env/bin/pip install -r requirements.txt
+```
+
+> [!WARNING]
+> **Not all of pixscan lives in this project folder.** On first run, InsightFace silently
+> downloads the `buffalo_l` model pack (~275 MB) into a **dot-directory in your home
+> folder** — `~/.insightface/models/buffalo_l/`, *outside* this repo and outside
+> `pixscan_env/`. Silent and automatic, so it's easy to miss.
+
+So pixscan's resources actually live in three places:
+
+| Location | What | Notes |
+|---|---|---|
+| `pixscan_env/` (in repo) | the Python libraries | large; git-ignored |
+| `data/refs.npz` (in repo) | your generated face index | tiny; git-ignored |
+| `~/.insightface/` (in `$HOME`) | the downloaded model pack | ~275 MB; **outside the project** |
+
+Practical consequences: to *fully* remove pixscan you must also delete `~/.insightface`;
+to set it up on an offline machine, copy `~/.insightface` across (otherwise the first run
+re-downloads it, which needs internet once).
 
 ## Layout
 
 ```
-config/people.yaml     # label -> real person + date range  (you maintain this)
-config/prompts/        # VLM prompt(s)
-reference/<label>/*.jpg # your labeled reference photos       (you supply these)
-server/                # the brain: face matching, dating, VLM, /scan API
-client/pixscan.py      # thin client for the photo laptop
-bin/                   # start scripts + reference-index builder
-data/                  # generated index + outputs (git-ignored)
+config/people.yaml      # label -> real person + date range  (you maintain this)
+reference/<label>/*.jpg  # your labeled reference photos       (you supply these)
+population/              # the photos to scan                  (you supply these)
+server/                  # face matching, dating, scan orchestration (module dir; legacy name)
+bin/                     # build-refs.py, scan.py, run-tests.py
+data/                    # generated index (git-ignored)
+tests/                   # regression suite (fixtures git-ignored)
 ```
 
 ## How it works under the hood (what the scripts actually do)
@@ -64,11 +94,9 @@ is why a handful of reference photos "just works" with no training step.
 | `import numpy as np` | **numpy** | holds embeddings as arrays and does the match math (a dot product). Also the *storage* format for the index — see ".npz" below. |
 | `from PIL import Image, ImageOps` | **Pillow (PIL)** | opens JP/PNG bytes into pixels and applies EXIF rotation so sideways scans aren't mis-read. We hand InsightFace a NumPy array in **BGR** channel order (what it expects). |
 | `import yaml` | **pyyaml** | parses `config/people.yaml` into `{label: {person, range}}`. |
-| `FastAPI`, `uvicorn` | **fastapi / uvicorn** | the `/scan` HTTP server on laptop A (`server/app.py`). |
-| `import requests` | **requests** | the *only* real dep on laptop B — the thin client POSTs images. |
 
-Everything heavy (insightface, onnxruntime, numpy, Pillow) lives **only** in the server
-venv `pixscan_env/`. The client stays tiny on purpose.
+Everything lives in one venv, `pixscan_env/`. (`requirements.txt` still lists
+`fastapi`/`uvicorn`/`requests` from the abandoned client-server design — unused, trimmable.)
 
 ### What `buffalo_l` actually is, and where it lives
 
@@ -184,7 +212,7 @@ collapse to one identity in the output.
 
 | Path | Created by | What it is |
 |---|---|---|
-| `pixscan_env/` | `python -m venv` + pip | the server's Python env + heavy libs |
+| `pixscan_env/` | `python -m venv` + pip | the Python env + heavy libs |
 | `~/.insightface/models/buffalo_l/` | first `FaceAnalysis()` call | the downloaded frozen model pack (~275 MB) |
 | `reference/<label>/*.jpg` | **you** | input photos you curate (git-ignored) |
 | `config/people.yaml` | **you** | truth table: label → person + date range |
@@ -199,16 +227,18 @@ glasses) raises recall — but a single bad/wrong-person reference can cause fal
 so curate. Span the age range *within* a stage (a 3- vs 9-year-old differ a lot). Re-run
 `bin/build-refs.py` after any change.
 
-## Try it (local, both roles on this laptop)
+## Running it
 
 ```bash
-pixscan_env/bin/python bin/build-refs.py          # (re)build data/refs.npz
-pixscan_env/bin/python bin/scan.py population/     # scan, summary per photo
-pixscan_env/bin/python bin/scan.py population/ --debug   # raw scores for tuning
+pixscan_env/bin/python bin/build-refs.py               # (re)build data/refs.npz
+pixscan_env/bin/python bin/scan.py population/          # scan, summary per photo
+pixscan_env/bin/python bin/scan.py population/ --json   # full JSON per photo
+pixscan_env/bin/python bin/scan.py population/ --debug  # raw scores for tuning
 ```
 
-The client/server split (running the loop from the *other* laptop) is documented in
-`SETUP.md` once those scripts are finalized.
+To run on another laptop: copy the repo + `config/people.yaml` + `data/refs.npz` there,
+recreate `pixscan_env` (`python -m venv pixscan_env && pixscan_env/bin/pip install -r
+requirements.txt`), and point `bin/scan.py` at that machine's own `population/`.
 
 ## Testing
 
