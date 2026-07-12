@@ -110,6 +110,28 @@
           "faces_but_no_match"
         ]
       }
+    },
+    {
+      "file": "IMG_1197.jpeg",
+      "_why": "EXIF Orientation=6: stored 3088x2316 (landscape) but the photo is 2316x3088 (portrait). The ONLY fixture where exif_transpose() is not a no-op. imageSize is asserted here on purpose -- if the transpose is ever dropped, it comes back 3088x2316 and this test fails. Without it, every bbox pixscan emits for a phone-shot photo would be normalized against the wrong axes.",
+      "expect": {
+        "imageSize": {
+          "width": 2316,
+          "height": 3088
+        },
+        "overallDateRange": "1982-2026",
+        "detectedFaces": 1,
+        "unmatchedFaces": 0,
+        "matchedFaces": [
+          {
+            "person": "Buzz",
+            "reference": "Buzz-Adult",
+            "relevance": "primary",
+            "minScore": 0.59
+          }
+        ],
+        "flags": []
+      }
     }
   ]
 }
