@@ -7,7 +7,7 @@ from an image file and emit the information in text or JSON
 
 - **Identity** comes from a dedicated **face-recognition** model, not an LLM. You supply a
   small set (6-8) of *reference photos* organized into directories by person and life stage.
-  The name of the directory is actually not critically important but it certainly helps
+  The name of the directory is actually not important but it certainly helps
   when reviewing the overall collection.  For example, we have pictures of `Dave` as
   baby, a child, and an adult.  We create three directories `Dave-Baby`, `Dave-Child`,
   and `Dave-Adult` and place 6-8 JPEGs from each period in each.  The pictures should
@@ -26,7 +26,9 @@ from an image file and emit the information in text or JSON
 
 - If you want/need finer granularity, you can create more reference sets with narrower
   date ranges e.g. `Dave-PreTeen', `Dave-Teen', `Dave-Twenties', `Dave-Adult'.  On a practical
-  basis, reference sets narrower than 5 years probably do not make sense.
+  basis, reference sets narrower than 5 years probably do not make sense.  Again, the
+  name of the directory is not important; Dave's adult pictures could exist in
+  folder `ABC123`.
   
 
 ## Where it runs
@@ -130,6 +132,9 @@ the ~20 s startup cost you saw. `app.get(image)` returns one object per detected
 read `.bbox` (box), `.det_score` (detector confidence), and `.normed_embedding` (the
 512-d fingerprint, already scaled to unit length so a dot product = cosine similarity).
 
+### Step 0 — Activate the python environment
+`source pixscan_env/bin/activate`
+
 ### Step 1 — build the reference index  (`bin/build-refs.py` → `server/refindex.build`)
 
 ```
@@ -222,15 +227,61 @@ For each photo:
 The matched label → real `person` (via `people.yaml`), so multiple life-stage labels
 collapse to one identity in the output.
 
+### The scan record — two views of the same faces
+
+A record carries **both** a person-level and a face-level view. Neither is derivable from
+the other, and they answer different questions:
+
+- **`matchedFaces`** — *who is in this photo*: one entry per **person**, best-scoring face
+  wins. Life-stage labels collapse here, so someone matched via both `Dave-Child` and
+  `Dave-Adult` is still just one `Dave`.
+- **`faces`** — one entry per **detection**, in detector order, carrying the pixel `bbox`
+  and either the identity it matched or `null`. This is the view you need to *locate* a
+  face rather than merely name it (e.g. to write face regions back into the photo's own
+  metadata), and it's the only place an **unmatched** face appears as anything more than a
+  count.
+
+```json
+{
+  "meta": {"model": "insightface/buffalo_l (ArcFace w600k_r50)", "matchThreshold": 0.42},
+  "file": "IMG_0991.jpg",
+  "imageSize": {"width": 576, "height": 640},
+  "overallDateRange": "1999-2004",
+  "detectedFaces": 2,
+  "unmatchedFaces": 1,
+  "matchedFaces": [
+    {"person": "Alex", "reference": "Alex-Toddler", "dateRange": "1999-2004",
+     "relevance": "primary", "score": 0.697}
+  ],
+  "faces": [
+    {"bbox": [119.1, 194.3, 282.8, 401.1], "detScore": 0.762, "relevance": "primary",
+     "person": "Alex", "reference": "Alex-Toddler", "score": 0.697},
+    {"bbox": [305.9, 166.5, 472.8, 362.5], "detScore": 0.688, "relevance": "primary",
+     "person": null, "reference": null, "score": null}
+  ],
+  "flags": []
+}
+```
+
+> [!IMPORTANT]
+> **`bbox` coordinates are relative to `imageSize`, not to the file's stored pixel grid.**
+> `faces.load_bgr()` applies `exif_transpose()` *before* detection, so a sideways scan is
+> stood upright first and the boxes land in that upright space — which for a portrait
+> photo is **transposed** versus how the pixels sit in the file. So don't normalize a
+> `bbox` against dimensions you read out of the file yourself; divide by `imageSize`, and
+> if you're writing the boxes somewhere, declare `imageSize` as the dimensions they apply
+> to.
+
 ### Flags — when a result needs a second look
 
 Every scan record carries a **`flags`** array. An empty `flags: []` means "nothing
 unusual." A non-empty one is pixscan telling you the result deserves human attention.
-There are three:
+There are four:
 
 | flag | when it fires | what it usually means |
 |---|---|---|
 | `date_conflict` | 2+ people matched, but their reference date ranges have **no overlap** (the intersection is empty, so `overallDateRange` is `null`) | almost always a **false-positive match**, or a **wrong date range** in `people.yaml` — the identified people literally could not have shared a photo |
+| `duplicate_identity` | 2+ **distinct faces** in one photo matched the **same person** | usually a **false-positive match** — a sibling or cousin clearing the threshold against a real person's reference set. Legitimately fires on collage/album-page scans, photos-of-photos, and mirrors |
 | `faces_but_no_match` | faces were detected, but **none** cleared the match threshold | everyone in the shot is a stranger / not in your reference set — *or* a real person is present but under-referenced (too few or poor reference photos) |
 | `no_faces` | the detector found **no faces at all** | a landscape, an object, a document, or a scan too degraded to detect — nothing to identify |
 
@@ -250,6 +301,27 @@ confidently-wrong "collared" date, pixscan sets `overallDateRange: null` and rai
 `date_conflict`. It's a valuable tripwire pointing at *something upstream being wrong* —
 most often a face that matched the wrong person, or a date range in `people.yaml` that
 needs correcting.
+
+**The `duplicate_identity` case, concretely** — an ordinary photograph contains each
+person exactly once, so two separate faces both resolving to `Dave` means one of them is
+wrong. The likely culprit is a **family resemblance**: the whole calibration gap is narrow
+— the look-alike cousin scored **0.37**, only 0.05 below the 0.42 cutoff — so a sibling
+clearing the threshold against Dave's reference set is entirely plausible, and in a family
+archive it's the single most likely way a match goes wrong. This matters because
+`matchedFaces` is deduped per person and
+**keeps only the higher-scoring face** — so without the flag, the losing face would vanish
+silently and the record would be indistinguishable from a clean one:
+
+```
+faces:        [Dave @ 0.66]   [Dave @ 0.51]    ← two different humans
+matchedFaces: [Dave @ 0.66]                    ← the 0.51 is simply gone
+flags:        ["duplicate_identity"]           ← ...but the tripwire fires
+```
+
+The `faces` array is what makes this recoverable: it holds every detection, so you can see
+both claims and their boxes and decide which one is the impostor. (The honest exceptions —
+where two Daves in one image are *correct* — are collage or album-page scans, a picture
+hanging on the wall behind the subject, and mirrors.)
 
 Because flags are just data in the JSON (and appear on the console summary line too), a
 batch run is easy to triage: pull every record whose `flags` is non-empty into a review

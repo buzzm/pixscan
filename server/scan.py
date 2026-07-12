@@ -5,6 +5,8 @@ adds the optional VLM era cross-check on top.
 """
 from __future__ import annotations
 
+from collections import Counter
+
 from . import faces
 from .dating import humanize, intersect
 
@@ -30,25 +32,39 @@ def scan(source, filename: str, people: dict, index,
     dets, (w, h) = faces.detect(source)
     max_area = max((d.area_frac for d in dets), default=0.0)
 
+    detections = []      # one entry per detected face, in detector order
     per_person = {}      # person -> best record (dedupe multiple faces of one person)
     unmatched = 0
 
     for d in dets:
+        face = {
+            "bbox": [round(v, 1) for v in d.bbox],  # pixels, see imageSize note below
+            "detScore": round(d.det_score, 3),
+            "relevance": _relevance(d.area_frac, max_area),
+            "person": None,                         # stays null if nothing matched
+            "reference": None,
+            "score": None,
+        }
+        detections.append(face)
+
         label, score = index.match(d.embedding, threshold)
-        if label is None:
-            unmatched += 1
-            continue
-        meta = people.get(label)
+        # meta is None when the face matched nothing, or matched a label that
+        # exists in reference/ but was never declared in people.yaml.
+        meta = people.get(label) if label is not None else None
         if meta is None:
-            # In reference/ but missing from people.yaml -> can't use it.
             unmatched += 1
             continue
+
+        face["person"] = meta["person"]
+        face["reference"] = label                  # the life-stage label it matched
+        face["score"] = round(score, 3)
+
         rec = {
             "person": meta["person"],
-            "reference": label,                    # the life-stage label it matched
+            "reference": label,
             "dateRange": humanize(meta["range"]),  # that label's known window
-            "relevance": _relevance(d.area_frac, max_area),
-            "score": round(score, 3),
+            "relevance": face["relevance"],
+            "score": face["score"],
         }
         prev = per_person.get(meta["person"])
         if prev is None or rec["score"] > prev["score"]:
@@ -71,13 +87,27 @@ def scan(source, filename: str, people: dict, index,
         flags.append("faces_but_no_match")
     if not dets:
         flags.append("no_faces")
+    # Two distinct faces claiming one identity. A real photo usually has each
+    # person once, so this is normally a false positive (a sibling or cousin
+    # clearing the threshold) -- the exceptions being collage/album-page scans,
+    # photos-of-photos, and mirrors. per_person keeps only the best-scoring of
+    # the two, so without this flag the losing face would vanish silently.
+    if any(n > 1 for n in Counter(
+            f["person"] for f in detections if f["person"]).values()):
+        flags.append("duplicate_identity")
 
     return {
         "meta": {"model": MODEL_ID, "matchThreshold": threshold},
         "file": filename,
+        # Post-EXIF-orientation dimensions: faces.load_bgr() transposes before
+        # detecting, so bbox coords live in THIS space, not the stored pixel
+        # grid. Anything normalizing the boxes (e.g. MWG regions) must divide
+        # by these, and declare them as the dimensions it applied to.
+        "imageSize": {"width": w, "height": h},
         "overallDateRange": humanize(date_rng),
         "detectedFaces": len(dets),
         "unmatchedFaces": unmatched,
         "matchedFaces": matched,
+        "faces": detections,
         "flags": flags,
     }
