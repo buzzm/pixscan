@@ -91,6 +91,15 @@ def compare_matched(actual, expected_list):
                 elif abs(got[0] - v[0]) > tol or abs(got[1] - v[1]) > tol:
                     errs.append(f"{e['person']}: center ({got[0]:.3f}, {got[1]:.3f}) "
                                 f"!= ({v[0]:.3f}, {v[1]:.3f}) +/- {tol}")
+            elif k == "score":
+                # Would fall through to the exact != below and pin a float. It'd
+                # likely even pass here, then fail on another machine: scores move
+                # by hundredths across a library upgrade, a CPU, or an added
+                # reference photo. That's model drift, not float wobble, and it is
+                # what minScore's -0.07 buffer exists to absorb. Refuse the key
+                # rather than let it rot the suite quietly.
+                errs.append(f"{e['person']}: 'score' pins an exact float and will "
+                            f"drift across machines -- use minScore/maxScore instead")
             elif a.get(k) != v:
                 errs.append(f"{e['person']}.{k}: {a.get(k)!r} != {v!r}")
     return errs

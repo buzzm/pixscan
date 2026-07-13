@@ -421,7 +421,11 @@ Four rules keep tests robust instead of brittle:
    mentioned (e.g. `meta`) is ignored, so environmental noise never fails a test.
 2. **`minScore`, not exact score** — a face's `score` is checked as *"≥ minScore"*, never
    pinned to an exact value. Scores drift slightly whenever you add a reference photo;
-   that's normal, not a regression. (`--bless` sets `minScore` ≈ actual − 0.07.)
+   that's normal, not a regression. (`--bless` sets `minScore` ≈ actual − 0.07.) This is
+   **enforced**: writing a bare `score` into an `expect` block is rejected outright, even
+   when the value is correct. It would pass on the machine you wrote it on and then fail on
+   the next one — scores move by hundredths across a library upgrade or a different CPU,
+   and a test that pins one is a slow leak, not a guard.
 3. **Order-independent identities** — `matchedFaces` is compared as a *set keyed by
    `person`*: every expected person must appear (right `reference`/`relevance`, score
    above `minScore`) and no unexpected person may. Array order is irrelevant.
