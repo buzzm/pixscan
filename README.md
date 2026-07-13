@@ -395,12 +395,18 @@ and are git-ignored; only the expectations JSON is committable.
   "threshold": 0.42,
   "tests": [
     { "file": "IMG_0009.jpg",
+      "_why": "free-text note; the runner ignores unknown keys, so document your fixtures here",
       "expect": {
-        "overallDateRange": "2003-2008",
-        "detectedFaces": 3, "unmatchedFaces": 1,
+        "imageSize": {"width": 640, "height": 432},
+        "overallDateRange": "1999-2001",
+        "detectedFaces": 3, "unmatchedFaces": 0,
         "matchedFaces": [
-          {"person": "paul", "reference": "paul_child", "relevance": "primary", "minScore": 0.68},
-          {"person": "alex", "reference": "alex_child", "relevance": "primary", "minScore": 0.61}
+          {"person": "Buzz", "reference": "Buzz-Adult",   "relevance": "primary",
+           "minScore": 0.74, "center": [0.475, 0.229]},
+          {"person": "Paul", "reference": "Paul-Toddler", "relevance": "primary",
+           "minScore": 0.62, "center": [0.244, 0.512]},
+          {"person": "Alex", "reference": "Alex-Toddler", "relevance": "primary",
+           "minScore": 0.57, "center": [0.749, 0.503]}
         ],
         "flags": []
       }
@@ -409,7 +415,7 @@ and are git-ignored; only the expectations JSON is committable.
 }
 ```
 
-Three rules keep tests robust instead of brittle:
+Four rules keep tests robust instead of brittle:
 
 1. **Subset match** — each `expect` block asserts *only* the fields it lists. Anything not
    mentioned (e.g. `meta`) is ignored, so environmental noise never fails a test.
@@ -419,9 +425,59 @@ Three rules keep tests robust instead of brittle:
 3. **Order-independent identities** — `matchedFaces` is compared as a *set keyed by
    `person`*: every expected person must appear (right `reference`/`relevance`, score
    above `minScore`) and no unexpected person may. Array order is irrelevant.
+4. **`center` is a tolerance band, not a pinned box** — *where* a person's face is, as
+   `(cx, cy)` normalized to `imageSize`, checked to within ±0.08 (override per-person with
+   `centerTol`). Same spirit as `minScore`: model drift moves a center by ~0.01, whereas a
+   botched rotation moves it by ~0.3. Wide gap, so the test is sensitive to the bug and
+   deaf to the noise. Taken from `faces[]` (which has the bbox), not `matchedFaces` (which
+   doesn't).
 
 `"threshold"` at the top pins the match cutoff so runs are deterministic; you can keep
 several suites at different thresholds (e.g. a stricter `testSuite_strict.json`).
+
+### Why `imageSize` and `center` are asserted — the EXIF-orientation trap
+
+These two exist to guard one specific bug, and it's worth understanding because it fails
+*silently*: no crash, no exception, no out-of-range value — just face rectangles landing on
+the wrong part of the photo.
+
+`faces.load_bgr()` calls `exif_transpose()` before detection, so every `bbox` is in
+**upright** space. Delete that call and the boxes are still emitted, still normalized, still
+perfectly legal 0–1 coordinates — just wrong. What catches it depends entirely on the
+orientation, and **no single assertion covers every case**:
+
+| EXIF Orientation | dims swap? | caught by |
+|---|---|---|
+| 6, 8 (rotate 90° either way) | **yes** — 3088×2316 → 2316×3088 | `imageSize` |
+| 3 (180°) | **no** — identical either way | **`center` only** |
+| 2, 4, 5, 7 (mirrored) | mostly no | `center`, and only if the face is off-axis — **known gap** |
+| 1 / absent | n/a — transpose is a no-op | nothing to catch |
+
+The 180° case is the nasty one and the reason `center` exists. Flip a photo 180°, and
+`imageSize`, `person`, `score` *and* `flags` all come out **byte-identical** to the correct
+run. Only the box moves, point-reflected. A suite asserting everything *except* geometry
+goes fully green on a build that mislocates every face it finds.
+
+> [!TIP]
+> **Don't assume identity catches it.** A face survives rotation better than you'd expect:
+> a 180°-flipped face still matched at **0.675**, comfortably above the 0.42 threshold. So
+> "we still found Buzz" proves nothing about whether we found him *in the right place*.
+
+**If you add an orientation fixture, put the face off-centre.** A 180° flip maps a center
+`(cx, cy)` to `(1−cx, 1−cy)` — so a face near the middle of the frame maps almost onto
+itself, and the assertion has nothing to bite on.
+
+### What the fixtures cover
+
+Fixtures aren't interchangeable; each earns its place by exercising a path nothing else
+reaches. The non-obvious ones:
+
+| fixture | what only it covers |
+|---|---|
+| `IMG_1197.jpeg` | **Orientation=6** (portrait iPhone). Dimensions swap → `imageSize` bites. |
+| `IMG_1198.jpeg` | **Orientation=3** (180°). Dimensions *don't* swap → only `center` bites. Face deliberately off to the left. |
+| `IMG_1182.jpeg` | **Zero faces** (guitar strings). The only fixture with `detectedFaces: 0`, so the only one exercising the empty-detection path: `max_area` falling back to its `0.0` default, the per-face loop never running, `intersect([])` → `None`, and the `no_faces` flag. Remove `default=0.0` from `scan()`'s `max()` and this fixture raises `ValueError` — which in a 1000-photo batch is a **crash**, not a bad record. Your corpus is guaranteed to contain landscapes, documents and blank album backs. |
+| `IMG_3775.jpg`, `Photo 6.JPG` | Faces detected but matching **nobody** → `faces_but_no_match`. |
 
 ### The `--bless` workflow
 
@@ -436,3 +492,13 @@ Authoring expectations by hand is tedious, so `--bless` writes `testSuite1.json`
 
 Blessing records *what the code currently does* — so only bless when you've verified the
 current output is correct, otherwise you're freezing a bug as the expected answer.
+
+> [!WARNING]
+> **`--bless` regenerates the whole suite, not just the new entry.** It overwrites every
+> expectation from current output, so any `minScore` you hand-trimmed is reset and any
+> `_why` note is dropped. For a single new fixture it is often safer to add the entry by
+> hand and leave the others alone.
+>
+> Blessing *does* emit `imageSize` and `center` — it has to, or a regenerated suite would
+> silently drop the only assertions guarding the orientation path (see above) and go green
+> on a build that mislocates every face box.
