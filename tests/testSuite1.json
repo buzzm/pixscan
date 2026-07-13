@@ -4,6 +4,10 @@
     {
       "file": "IMG_0009.jpg",
       "expect": {
+        "imageSize": {
+          "width": 640,
+          "height": 432
+        },
         "overallDateRange": "1999-2001",
         "detectedFaces": 3,
         "unmatchedFaces": 0,
@@ -12,19 +16,31 @@
             "person": "Buzz",
             "reference": "Buzz-Adult",
             "relevance": "primary",
-            "minScore": 0.74
+            "minScore": 0.74,
+            "center": [
+              0.475,
+              0.229
+            ]
           },
           {
             "person": "Paul",
             "reference": "Paul-Toddler",
             "relevance": "primary",
-            "minScore": 0.62
+            "minScore": 0.62,
+            "center": [
+              0.244,
+              0.512
+            ]
           },
           {
             "person": "Alex",
             "reference": "Alex-Toddler",
             "relevance": "primary",
-            "minScore": 0.57
+            "minScore": 0.57,
+            "center": [
+              0.749,
+              0.503
+            ]
           }
         ],
         "flags": []
@@ -33,6 +49,10 @@
     {
       "file": "IMG_0991.jpg",
       "expect": {
+        "imageSize": {
+          "width": 576,
+          "height": 640
+        },
         "overallDateRange": "1999-2004",
         "detectedFaces": 2,
         "unmatchedFaces": 1,
@@ -41,73 +61,30 @@
             "person": "Alex",
             "reference": "Alex-Toddler",
             "relevance": "primary",
-            "minScore": 0.63
+            "minScore": 0.63,
+            "center": [
+              0.349,
+              0.465
+            ]
           }
         ],
         "flags": []
       }
     },
     {
-      "file": "IMG_2510.jpeg",
+      "file": "IMG_1182.jpeg",
+      "_why": "Guitar strings -- ZERO detectable faces. The only fixture with detectedFaces=0, so it is the only one that exercises the empty-detection path in scan(): max_area falling back to its 0.0 default, the per-face loop never running, intersect([]) returning None, and the no_faces flag, which no other test has ever fired. Matters because a 1000+ photo corpus is guaranteed to contain landscapes, documents and blank album backs; if that path ever throws, it takes the whole batch down, not one record. (It also happens to carry Orientation=6, so imageSize is transposed here on a face-less photo -- free, but a weak assertion: orientation handling runs upstream of detection and cannot depend on a face being found.)",
       "expect": {
-        "overallDateRange": "2015-2026",
-        "detectedFaces": 1,
-        "unmatchedFaces": 0,
-        "matchedFaces": [
-          {
-            "person": "Alex",
-            "reference": "Alex-Adult",
-            "relevance": "primary",
-            "minScore": 0.6
-          }
-        ],
-        "flags": []
-      }
-    },
-    {
-      "file": "IMG_2623.jpeg",
-      "expect": {
-        "overallDateRange": "2015-2026",
-        "detectedFaces": 2,
-        "unmatchedFaces": 0,
-        "matchedFaces": [
-          {
-            "person": "Alex",
-            "reference": "Alex-Adult",
-            "relevance": "primary",
-            "minScore": 0.52
-          },
-          {
-            "person": "Buzz",
-            "reference": "Buzz-Adult",
-            "relevance": "primary",
-            "minScore": 0.37
-          }
-        ],
-        "flags": []
-      }
-    },
-    {
-      "file": "IMG_3775.jpg",
-      "expect": {
+        "imageSize": {
+          "width": 3024,
+          "height": 4032
+        },
         "overallDateRange": null,
-        "detectedFaces": 1,
-        "unmatchedFaces": 1,
+        "detectedFaces": 0,
+        "unmatchedFaces": 0,
         "matchedFaces": [],
         "flags": [
-          "faces_but_no_match"
-        ]
-      }
-    },
-    {
-      "file": "Photo 6.JPG",
-      "expect": {
-        "overallDateRange": null,
-        "detectedFaces": 1,
-        "unmatchedFaces": 1,
-        "matchedFaces": [],
-        "flags": [
-          "faces_but_no_match"
+          "no_faces"
         ]
       }
     },
@@ -128,7 +105,10 @@
             "reference": "Buzz-Adult",
             "relevance": "primary",
             "minScore": 0.59,
-            "center": [0.585, 0.445]
+            "center": [
+              0.585,
+              0.445
+            ]
           }
         ],
         "flags": []
@@ -151,26 +131,104 @@
             "reference": "Buzz-Adult",
             "relevance": "primary",
             "minScore": 0.49,
-            "center": [0.314, 0.534]
+            "center": [
+              0.314,
+              0.534
+            ]
           }
         ],
         "flags": []
       }
     },
     {
-      "file": "IMG_1182.jpeg",
-      "_why": "Guitar strings -- ZERO detectable faces. The only fixture with detectedFaces=0, so it is the only one that exercises the empty-detection path in scan(): max_area falling back to its 0.0 default, the per-face loop never running, intersect([]) returning None, and the no_faces flag, which no other test has ever fired. Matters because a 1000+ photo corpus is guaranteed to contain landscapes, documents and blank album backs; if that path ever throws, it takes the whole batch down, not one record. (It also happens to carry Orientation=6, so imageSize is transposed here on a face-less photo -- free, but a weak assertion: orientation handling runs upstream of detection and cannot depend on a face being found.)",
+      "file": "IMG_2510.jpeg",
       "expect": {
         "imageSize": {
-          "width": 3024,
-          "height": 4032
+          "width": 360,
+          "height": 640
+        },
+        "overallDateRange": "2015-2026",
+        "detectedFaces": 1,
+        "unmatchedFaces": 0,
+        "matchedFaces": [
+          {
+            "person": "Alex",
+            "reference": "Alex-Adult",
+            "relevance": "primary",
+            "minScore": 0.6,
+            "center": [
+              0.518,
+              0.444
+            ]
+          }
+        ],
+        "flags": []
+      }
+    },
+    {
+      "file": "IMG_2623.jpeg",
+      "expect": {
+        "imageSize": {
+          "width": 360,
+          "height": 640
+        },
+        "overallDateRange": "2015-2026",
+        "detectedFaces": 2,
+        "unmatchedFaces": 0,
+        "matchedFaces": [
+          {
+            "person": "Alex",
+            "reference": "Alex-Adult",
+            "relevance": "primary",
+            "minScore": 0.52,
+            "center": [
+              0.65,
+              0.161
+            ]
+          },
+          {
+            "person": "Buzz",
+            "reference": "Buzz-Adult",
+            "relevance": "primary",
+            "minScore": 0.37,
+            "center": [
+              0.389,
+              0.178
+            ]
+          }
+        ],
+        "flags": []
+      }
+    },
+    {
+      "file": "IMG_3775.jpg",
+      "expect": {
+        "imageSize": {
+          "width": 462,
+          "height": 640
         },
         "overallDateRange": null,
-        "detectedFaces": 0,
-        "unmatchedFaces": 0,
+        "detectedFaces": 1,
+        "unmatchedFaces": 1,
         "matchedFaces": [],
         "flags": [
-          "no_faces"
+          "faces_but_no_match"
+        ]
+      }
+    },
+    {
+      "file": "Photo 6.JPG",
+      "expect": {
+        "imageSize": {
+          "width": 640,
+          "height": 480
+        },
+        "overallDateRange": null,
+        "detectedFaces": 1,
+        "unmatchedFaces": 1,
+        "matchedFaces": [],
+        "flags": [
+          "faces_but_no_match"
         ]
       }
     }

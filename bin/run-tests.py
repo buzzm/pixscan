@@ -111,11 +111,27 @@ def compare(actual, expect):
 
 
 def bless(people, index, threshold):
+    # Carry human-authored keys (_why, ...) across a regeneration. `expect` is
+    # machine-derived and SHOULD be rewritten -- that's the point of --bless --
+    # but the prose saying why a fixture exists is not recoverable from a scan,
+    # so re-blessing must not silently delete it. Keyed by filename; a fixture
+    # deleted from tests/fixtures/ still drops out of the suite, as it should.
+    prior = {}
+    if os.path.exists(SUITE):
+        with open(SUITE) as f:
+            prior = {t["file"]: {k: v for k, v in t.items() if k != "expect"}
+                     for t in json.load(f).get("tests", [])}
+
     tests = []
+    kept = 0
     for fp in list_fixtures():
-        out = S.scan(fp, os.path.basename(fp), people, index, threshold)
+        name = os.path.basename(fp)
+        out = S.scan(fp, name, people, index, threshold)
+        carried = prior.get(name, {})
+        kept += len(carried) - (1 if "file" in carried else 0)
         tests.append({
-            "file": os.path.basename(fp),
+            **carried,                       # _why et al, from the previous suite
+            "file": name,
             "expect": {
                 # imageSize + center are what pin the EXIF-orientation handling.
                 # Blessing MUST emit them or a regenerated suite silently drops
@@ -137,6 +153,8 @@ def bless(people, index, threshold):
     with open(SUITE, "w") as f:
         json.dump({"threshold": threshold, "tests": tests}, f, indent=2)
         f.write("\n")
+    if kept:
+        print(f"Carried {kept} human-authored key(s) forward from the previous suite.")
     print(f"Blessed {len(tests)} fixture(s) -> {os.path.relpath(SUITE, ROOT)}")
     print("Review/trim by hand, then commit it (fixture images stay git-ignored).")
 

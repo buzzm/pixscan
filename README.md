@@ -493,12 +493,20 @@ Authoring expectations by hand is tedious, so `--bless` writes `testSuite1.json`
 Blessing records *what the code currently does* — so only bless when you've verified the
 current output is correct, otherwise you're freezing a bug as the expected answer.
 
+**What survives a bless, and what doesn't.** The split is: `expect` is machine-derived and
+gets **rewritten**; everything else on a test entry is human-authored and is **carried
+forward**, keyed by filename. So your `_why` notes survive a regeneration — they aren't
+recoverable from a scan, and losing them silently would be worse than useless.
+
+`expect` genuinely is rebuilt from scratch, though, so a hand-trimmed `minScore` *is* reset
+to `actual − 0.07`. If you've deliberately loosened one, re-trim it after blessing.
+
+Blessing emits `imageSize` and `center` — it has to, or a regenerated suite would silently
+drop the only assertions guarding the orientation path (see above) and go green on a build
+that mislocates every face box.
+
 > [!WARNING]
-> **`--bless` regenerates the whole suite, not just the new entry.** It overwrites every
-> expectation from current output, so any `minScore` you hand-trimmed is reset and any
-> `_why` note is dropped. For a single new fixture it is often safer to add the entry by
-> hand and leave the others alone.
->
-> Blessing *does* emit `imageSize` and `center` — it has to, or a regenerated suite would
-> silently drop the only assertions guarding the orientation path (see above) and go green
-> on a build that mislocates every face box.
+> **`--bless` scans whatever is sitting in `tests/fixtures/`, and freezes its answer as
+> ground truth.** Drop a stray image in that folder and the next bless quietly enshrines
+> whatever the scanner happened to say about it — no review, no prompt. Keep the folder
+> clean: it is the fixture *set*, not a scratch directory.
