@@ -36,9 +36,29 @@ def list_fixtures():
     return sorted(files)
 
 
-def compare_matched(actual_list, expected_list):
+DEFAULT_CENTER_TOL = 0.08   # model drift moves a center by ~0.01; a flip, by ~0.3+
+
+
+def face_center(actual, person):
+    """Normalized (cx, cy) of `person`'s best-scoring face, or None.
+
+    Read off actual["faces"] (detection-level, has the bbox) rather than
+    matchedFaces (person-level, doesn't). Same best-score-wins rule scan() uses,
+    so this lands on the same face matchedFaces reported.
+    """
+    cand = [f for f in actual.get("faces", []) if f.get("person") == person]
+    if not cand:
+        return None
+    f = max(cand, key=lambda f: f["score"])
+    w = actual["imageSize"]["width"]
+    h = actual["imageSize"]["height"]
+    x1, y1, x2, y2 = f["bbox"]
+    return ((x1 + x2) / 2 / w, (y1 + y2) / 2 / h)
+
+
+def compare_matched(actual, expected_list):
     errs = []
-    actual_by = {f["person"]: f for f in actual_list}
+    actual_by = {f["person"]: f for f in actual.get("matchedFaces", [])}
     exp_persons = {e["person"] for e in expected_list}
     act_persons = set(actual_by)
     for miss in sorted(exp_persons - act_persons):
@@ -50,7 +70,7 @@ def compare_matched(actual_list, expected_list):
         if a is None:
             continue
         for k, v in e.items():
-            if k == "person":
+            if k in ("person", "centerTol"):
                 continue
             if k == "minScore":
                 if a["score"] < v:
@@ -58,6 +78,19 @@ def compare_matched(actual_list, expected_list):
             elif k == "maxScore":
                 if a["score"] > v:
                     errs.append(f"{e['person']}: score {a['score']} > maxScore {v}")
+            elif k == "center":
+                # WHERE the face is, normalized to imageSize. Tolerant like
+                # minScore -- never pinned. This is the only assertion that can
+                # catch a broken EXIF transpose on an Orientation 2/3/4 photo,
+                # where the dimensions DON'T swap so imageSize looks correct and
+                # the box is silently flipped. See IMG_1198 in the suite.
+                got = face_center(actual, e["person"])
+                tol = e.get("centerTol", DEFAULT_CENTER_TOL)
+                if got is None:
+                    errs.append(f"{e['person']}: no face bbox to take a center from")
+                elif abs(got[0] - v[0]) > tol or abs(got[1] - v[1]) > tol:
+                    errs.append(f"{e['person']}: center ({got[0]:.3f}, {got[1]:.3f}) "
+                                f"!= ({v[0]:.3f}, {v[1]:.3f}) +/- {tol}")
             elif a.get(k) != v:
                 errs.append(f"{e['person']}.{k}: {a.get(k)!r} != {v!r}")
     return errs
@@ -68,7 +101,7 @@ def compare(actual, expect):
     errs = []
     for key, val in expect.items():
         if key == "matchedFaces":
-            errs += compare_matched(actual.get("matchedFaces", []), val)
+            errs += compare_matched(actual, val)
         elif key == "flags":
             if set(actual.get("flags", [])) != set(val):
                 errs.append(f"flags {actual.get('flags')} != {val}")
@@ -84,13 +117,18 @@ def bless(people, index, threshold):
         tests.append({
             "file": os.path.basename(fp),
             "expect": {
+                # imageSize + center are what pin the EXIF-orientation handling.
+                # Blessing MUST emit them or a regenerated suite silently drops
+                # the only assertions that catch a broken exif_transpose().
+                "imageSize": out["imageSize"],
                 "overallDateRange": out["overallDateRange"],
                 "detectedFaces": out["detectedFaces"],
                 "unmatchedFaces": out["unmatchedFaces"],
                 "matchedFaces": [
                     {"person": r["person"], "reference": r["reference"],
                      "relevance": r["relevance"],
-                     "minScore": round(max(0.0, r["score"] - 0.07), 2)}
+                     "minScore": round(max(0.0, r["score"] - 0.07), 2),
+                     "center": [round(c, 3) for c in face_center(out, r["person"])]}
                     for r in out["matchedFaces"]
                 ],
                 "flags": out["flags"],

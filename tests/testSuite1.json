@@ -113,7 +113,7 @@
     },
     {
       "file": "IMG_1197.jpeg",
-      "_why": "EXIF Orientation=6: stored 3088x2316 (landscape) but the photo is 2316x3088 (portrait). The ONLY fixture where exif_transpose() is not a no-op. imageSize is asserted here on purpose -- if the transpose is ever dropped, it comes back 3088x2316 and this test fails. Without it, every bbox pixscan emits for a phone-shot photo would be normalized against the wrong axes.",
+      "_why": "EXIF Orientation=6 (portrait iPhone): stored 3088x2316 landscape, photo is really 2316x3088 portrait. Orientations 6 and 8 SWAP the dimensions, so imageSize alone catches a dropped exif_transpose() here. Note identity does NOT: with the transpose gone the sideways face still matches Buzz at 0.484, above the 0.42 threshold.",
       "expect": {
         "imageSize": {
           "width": 2316,
@@ -127,10 +127,51 @@
             "person": "Buzz",
             "reference": "Buzz-Adult",
             "relevance": "primary",
-            "minScore": 0.59
+            "minScore": 0.59,
+            "center": [0.585, 0.445]
           }
         ],
         "flags": []
+      }
+    },
+    {
+      "file": "IMG_1198.jpeg",
+      "_why": "EXIF Orientation=3 (180 deg). The nasty one: a 180 rotation PRESERVES width/height, so imageSize is 4032x3024 whether the transpose runs or not and is structurally BLIND to this -- as are person, score and flags. Only 'center' catches it: correct (0.314, 0.534) vs flipped (0.687, 0.500). Same blind spot applies to the mirrored orientations 2 and 4. The face is deliberately off to the LEFT: a 180 flip maps center (cx,cy) -> (1-cx,1-cy), so a face near the middle of the frame maps onto itself and would make this test toothless.",
+      "expect": {
+        "imageSize": {
+          "width": 4032,
+          "height": 3024
+        },
+        "overallDateRange": "1982-2026",
+        "detectedFaces": 1,
+        "unmatchedFaces": 0,
+        "matchedFaces": [
+          {
+            "person": "Buzz",
+            "reference": "Buzz-Adult",
+            "relevance": "primary",
+            "minScore": 0.49,
+            "center": [0.314, 0.534]
+          }
+        ],
+        "flags": []
+      }
+    },
+    {
+      "file": "IMG_1182.jpeg",
+      "_why": "Guitar strings -- ZERO detectable faces. The only fixture with detectedFaces=0, so it is the only one that exercises the empty-detection path in scan(): max_area falling back to its 0.0 default, the per-face loop never running, intersect([]) returning None, and the no_faces flag, which no other test has ever fired. Matters because a 1000+ photo corpus is guaranteed to contain landscapes, documents and blank album backs; if that path ever throws, it takes the whole batch down, not one record. (It also happens to carry Orientation=6, so imageSize is transposed here on a face-less photo -- free, but a weak assertion: orientation handling runs upstream of detection and cannot depend on a face being found.)",
+      "expect": {
+        "imageSize": {
+          "width": 3024,
+          "height": 4032
+        },
+        "overallDateRange": null,
+        "detectedFaces": 0,
+        "unmatchedFaces": 0,
+        "matchedFaces": [],
+        "flags": [
+          "no_faces"
+        ]
       }
     }
   ]
